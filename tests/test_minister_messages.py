@@ -335,7 +335,7 @@ class DigitalMessageTests(unittest.TestCase):
         import hashlib
         from pptx import Presentation
         import digital_maturity as digital
-        from report_common import notices, wording
+        from report_common import wording
         from test_weekly_digital_maturity import master_sectors
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

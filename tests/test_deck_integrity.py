@@ -93,7 +93,7 @@ def synthetic_sector_files(root):
     return master,out,deck
 
 
-def build_scenario(root,name,task_count,project_count,new_names=False):
+def build_scenario(root,name,task_count,project_count,new_names=False,build_monday=True):
     root.mkdir(parents=True,exist_ok=True)
     raw_tasks=root/'raw-tasks.xlsx';raw_projects=root/'raw-projects.xlsx'
     task_source(raw_tasks);wb=load_workbook(raw_tasks);ws=wb['المهام'];ws.delete_rows(2,ws.max_row)
@@ -116,7 +116,8 @@ def build_scenario(root,name,task_count,project_count,new_names=False):
     for i in range(9 if name=='overflow' else 1):ws.append([i+1,f'موضوع تجريبي {i+1}','مالك',5])
     ws.append([ws.max_row-1,'ملخص الاجتماع','مالك',5]);wb.save(topics)
     deck=root/'monday.pptx'
-    result=run(MONDAY/'build_report.py','--topics',topics,'--tasks',tasks,'--suhail',projects,'--output',deck)
+    if not build_monday:return None,deck
+    result=run(MONDAY/'build_report.py','--topics',topics,'--tasks',tasks,'--suhail',projects,'--output',deck,'--layout-engine','estimate')
     if result.returncode:raise AssertionError(result.stderr+result.stdout)
     result=run(MONDAY/'report_gate_v2.py','--report',deck,'--topics',topics,'--tasks',tasks,'--suhail',projects)
     return result,deck
@@ -189,12 +190,6 @@ class ScenarioTests(unittest.TestCase):
                         size=14 if sh.table.cell(0,0).text=='م' else 11
                         self.assertTrue(all(r.font.size.pt==size for row in sh.table.rows
                                             for cell in row.cells for p in cell.text_frame.paragraphs for r in p.runs))
-
-
-def agenda_rows_of(deck):
-    table=next(sh.table for sl in Presentation(deck).slides for sh in sl.shapes if sh.has_table
-               and [c.text.strip() for c in sh.table.rows[0].cells]==gate.AGENDA_HEADERS)
-    return list(table.rows)[1:]
 
 
 class MondayGateTests(unittest.TestCase):
@@ -321,7 +316,8 @@ class MondayGateTests(unittest.TestCase):
                     output=Path(td)/'report.pptx'
                     if existing:output.write_bytes(b'previous accepted report')
                     argv=['--topics',str(self.topics),'--tasks',str(self.tasks),
-                          '--suhail',str(self.projects),'--output',str(output)]
+                          '--suhail',str(self.projects),'--output',str(output),
+                          '--layout-engine','estimate']
                     def failed_save(prs,path):
                         Path(path).write_bytes(b'incomplete candidate')
                         raise OSError('injected save failure')
@@ -353,9 +349,19 @@ class MondayGateTests(unittest.TestCase):
             wb['Sheet1']['B3']='موضوع طويل ' * 2500;wb.save(topics)
             output=Path(td)/'report.pptx';output.write_bytes(b'accepted report')
             result=run(MONDAY/'build_report.py','--topics',topics,'--tasks',self.tasks,
-                       '--suhail',self.projects,'--output',output)
+                       '--suhail',self.projects,'--output',output,'--layout-engine','estimate')
             self.assert_agenda_fitted(output,result,None,None)
             self.assertFalse(list(Path(td).glob('.monday-build-*')))
+
+    @unittest.skipUnless(shutil.which('soffice'),'LibreOffice not installed')
+    def test_oversized_agenda_text_shrinks_with_real_libreoffice_measure(self):
+        with tempfile.TemporaryDirectory() as td:
+            topics=Path(td)/'topics.xlsx';wb=load_workbook(self.topics)
+            wb['Sheet1']['B3']='موضوع طويل ' * 170;wb.save(topics)
+            output=Path(td)/'report.pptx'
+            result=run(MONDAY/'build_report.py','--topics',topics,'--tasks',self.tasks,
+                       '--suhail',self.projects,'--output',output,'--layout-engine','libreoffice')
+            self.assert_agenda_fitted(output,result,None,None)
 
     def test_conflicting_master_status_examples_fail(self):
         with tempfile.TemporaryDirectory() as td:

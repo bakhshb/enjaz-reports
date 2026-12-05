@@ -4,30 +4,20 @@
 # ///
 """Synthetic acceptance scenarios exercising the supported report entry points."""
 import argparse
-from collections import defaultdict
-from copy import deepcopy
-import datetime as dt
 import hashlib
 import json
 from pathlib import Path
-import tempfile
-import zipfile
 
-from lxml import etree
 from openpyxl import load_workbook
-from pptx import Presentation
-from pptx.chart.data import CategoryChartData
-from pptx.oxml.ns import qn
 
 import test_deck_integrity as fixtures
-from test_upstream_integrity import TRANSACTIONS, TASKS, SUHAIL, run, transaction_source
+from test_upstream_integrity import TRANSACTIONS, run, transaction_source
 
 ROOT=fixtures.ROOT
 builder=fixtures.load_module('monday_builder',fixtures.MONDAY/'build_report.py')
 gate=fixtures.gate
 splitter=fixtures.sector_qa.splitter
 MASTER=ROOT/'skills/weekly-consolidated-report/assets/weekly-report-master.pptx'
-MASTER_HASH='173d48ace27661a4900cc1d6428826e41515d6d4a764a26385171701ead5d96a'
 
 
 def require(result):
@@ -40,7 +30,6 @@ weekly=fixtures.load_module('weekly_builder',ROOT/'skills/weekly-consolidated-re
 import validate_report as weekly_validation
 flow=weekly.flow
 update_chart=weekly.update_chart
-transaction_data=weekly.transaction_data
 
 def populate(root):
     weekly.main(['--tasks',str(root/'tasks.xlsx'),'--suhail',str(root/'projects.xlsx'),
@@ -53,13 +42,7 @@ def verify(root,deck,chart_specs=None):
 
 def scenario(root,name):
     count=0 if name=='empty' else 32 if name=='overflow' else 4
-    result,_=fixtures.build_scenario(root,name,count,count,name=='new')
-    require(result)
-    # Exercise all approved task/project statuses with independent summary sections.
-    for raw,script,output in [('raw-tasks.xlsx',TASKS,'tasks.xlsx'),('raw-projects.xlsx',SUHAIL,'projects.xlsx')]:
-        wb=load_workbook(root/raw);ws=wb.active
-        wb.save(root/raw)
-        require(run(script,*(['--input',root/raw,'--output',root/output] if script==TASKS else [root/raw,root/output])))
+    fixtures.build_scenario(root,name,count,count,name=='new',build_monday=False)
     # Simulate the user's manual entries after upstream generation.
     # The upstream builders themselves must leave these sections blank.
     if count:
@@ -71,7 +54,7 @@ def scenario(root,name):
             for col,value in enumerate([1,record_name,'قطاع جديد تجريبي' if name=='new' else 'وكالة شؤون الحج',text],1):ws.cell(row,col,value)
             wb.save(root/file)
     # Rebuild Monday from the exact final workbooks used by the weekly path.
-    require(run(fixtures.MONDAY/'build_report.py','--topics',root/'topics.xlsx','--tasks',root/'tasks.xlsx','--suhail',root/'projects.xlsx','--output',root/'monday.pptx'))
+    require(run(fixtures.MONDAY/'build_report.py','--topics',root/'topics.xlsx','--tasks',root/'tasks.xlsx','--suhail',root/'projects.xlsx','--output',root/'monday.pptx','--layout-engine','estimate'))
     require(run(fixtures.MONDAY/'report_gate_v2.py','--report',root/'monday.pptx','--topics',root/'topics.xlsx','--tasks',root/'tasks.xlsx','--suhail',root/'projects.xlsx'))
     txdir=root/'raw-transactions';txdir.mkdir(exist_ok=True)
     sector='قطاع جديد تجريبي' if name=='new' else 'وكالة شؤون الحج'

@@ -1,6 +1,5 @@
 """The cover follows the meeting date, including the Riyadh midnight boundary."""
 import datetime as dt
-import sys
 import unittest
 
 from test_deck_integrity import MONDAY, load_module

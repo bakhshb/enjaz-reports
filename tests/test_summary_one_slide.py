@@ -37,7 +37,6 @@ def sections(slide, count):
 
 def measurements(prs, slide, rows, body_pt, compact=None):
     """Layout-file entries: `body_pt` is the 11 pt row height with template margins, `compact` maps a size key to the row height with compact margins."""
-    bottom = weekly.content_bottom(prs, slide)
     out = {}
     for title, records, pattern in sections(slide, rows):
         entry = {'header': [h / PT for h in weekly.header_heights(pattern)], 'body': [body_pt] * len(records)}

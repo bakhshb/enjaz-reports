@@ -36,7 +36,6 @@ from report_common.render import abar_installed
 from report_common.table_typography import TABLE_PT, apply_table, rtl_table, unique_row_ids
 
 NUMBER = re.compile(r'\d+')
-HEADER_ROWS = 2  # title strip and column headers (the default; see header_rows)
 NUMBER_HEADERS = ('#', 'م')
 
 

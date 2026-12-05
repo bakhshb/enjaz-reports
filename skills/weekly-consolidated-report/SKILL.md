@@ -100,7 +100,7 @@ On Windows with PowerPoint, `scripts/measure_layout.ps1 -Report <candidate.pptx>
 
 ## Visual review
 
-For LibreOffice PDF previews, use `uv run ../report_common/render.py --report "<candidate.pptx>" --output "<candidate.pdf>"`. The shared exporter uses a disposable copy with the RTL column order materialized for LibreOffice; the editable PPTX remains unchanged. Inspect every summary, detail, transaction and digital table: numbering must visibly appear on the right. Do not accept the RTL property alone. `tests/check_rendered_pdf.py` checks numbering using actual PDF coordinates, alongside fonts and page counts.
+For LibreOffice PDF previews, use `uv run ../report_common/render.py --report "<candidate.pptx>" --output "<candidate.pdf>"`. The shared exporter uses a disposable copy with the RTL column order materialized for LibreOffice; the editable PPTX remains unchanged. Inspect every summary, detail, transaction and digital table: numbering must visibly appear on the right. Do not accept the RTL property alone. The repository's `tests/check_rendered_pdf.py` (numbering from actual PDF coordinates, fonts, page counts) is a developer check that is not shipped with the packaged skill; here, render the PDF and look at every table yourself.
 
 Render the measured, rebuilt and validated candidate and inspect every slide against this skill's template/reference, including Arabic, actual Abar usage, status fills, notes, chart labels, row continuity, table gaps and footer clearance. Verify native PowerPoint opening without repair and editable embedded charts. Follow [acceptance checks](references/acceptance.md); correct layout using the approved patterns and repeat affected checks. Final visual acceptance follows the last edit and programmatic check.
 

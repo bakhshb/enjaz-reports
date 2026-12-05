@@ -10,8 +10,6 @@ jumps to the التفاصيل divider. Builders must rewire every nav layout.
 Sector decks always show their three tabs; a tab whose section is absent
 (usually المعاملات) stays visible with no link.
 """
-import contextlib
-import io
 from pathlib import Path
 import sys
 import tempfile

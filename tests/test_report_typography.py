@@ -88,17 +88,25 @@ class TableTypographyTests(unittest.TestCase):
             self.assertEqual(errors,[])
 
     def test_preview_lowers_fixed_spacing_text_without_changing_the_text_block(self):
-        """LibreOffice draws a fixed-spacing line against the top of its cell; the PDF preview moves it to PowerPoint's place."""
-        from report_common.render import lower_fixed_spacing_text
+        """The PDF preview moves a fixed-spacing line from where the installed LibreOffice draws it to PowerPoint's place (0.8 of the spacing)."""
+        from report_common.render import lower_fixed_spacing_text, libreoffice_descent
         prs=Presentation(ROOT/'skills/weekly-consolidated-report/assets/weekly-report-master.pptx')
         set_table_sizes(prs)
         table=next(t for t in all_tables(prs) if len(t.columns)==6)
         cell=table.rows[2].cells[1]
         before=(cell.margin_top,cell.margin_bottom,cell._tc.tcPr.get('anchor'))
         lower_fixed_spacing_text(table)
-        shift=round((0.8*13.2-(13.2-0.7*11))*12700)   # 5.06 pt at 11 pt
-        taken=min(before[1],shift)
+        descent=libreoffice_descent()   # measured for the installed LibreOffice: 0.7 in 25.2, 0.2 in 26.8
+        if descent is None:   # no LibreOffice or no Abar: the preview moves nothing
+            self.assertEqual((cell.margin_top,cell.margin_bottom),before[:2])
+            return
+        self.assertTrue(0<=descent<=1.2,descent)
+        shift=round((0.8*13.2-(13.2-descent*11))*12700)
         self.assertEqual(before[2],'ctr')
+        if shift<=0:   # LibreOffice already draws the text at or above PowerPoint's place: nothing moves
+            self.assertEqual((cell.margin_top,cell.margin_bottom),before[:2])
+            return
+        taken=min(before[1],shift)
         self.assertEqual(cell.margin_bottom,before[1]-taken)
         self.assertEqual(cell.margin_top,before[0]+2*shift-taken)
         self.assertGreaterEqual(cell.margin_bottom,0)

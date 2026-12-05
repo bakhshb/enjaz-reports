@@ -33,7 +33,9 @@ Scripts declare their dependencies inline, so run them with `uv`:
 
 ```bash
 uv run skills/task-details/scripts/build_report.py --help
-uv run tests/run_acceptance.py          # all tests
+uv run tests/run_acceptance.py          # all tests, in parallel (--jobs N, default min(8, CPUs))
+uv run tests/run_acceptance.py -k NAME  # only matching tests; or module names: test_monday_date
+uv run tests/run_acceptance.py --serial # one process, verbose (slow, about 17 min)
 uv run tests/test_upstream_integrity.py -v   # one test file
 ```
 

@@ -1,6 +1,6 @@
 """A weekly deck with appendix slides splits cleanly, and a bad transactions workbook only drops that section."""
 from pathlib import Path
-import contextlib, io, shutil, tempfile, unittest
+import contextlib, io, tempfile, unittest
 from openpyxl import Workbook, load_workbook
 from pptx import Presentation
 import run_weekly_workflow as workflow

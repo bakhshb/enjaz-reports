@@ -4,6 +4,7 @@
 # ///
 """Export RTL PowerPoint tables through LibreOffice without changing the source."""
 import argparse
+import functools
 from pathlib import Path
 import shutil
 import subprocess
@@ -13,10 +14,12 @@ import tempfile
 from pptx import Presentation
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from report_common.table_typography import all_tables, reverse_table_columns, DEFAULT_INSET
+from report_common.table_typography import (all_tables, reverse_table_columns, DEFAULT_INSET, TABLE_PT,
+                                            line_spacing, set_font, set_line_spacing)
 from report_common.status_styles import publish
 
 
+@functools.lru_cache(maxsize=None)
 def abar_installed():
     """True when LibreOffice can find the template font; without it widths and row heights are wrong."""
     try:
@@ -27,25 +30,79 @@ def abar_installed():
 
 
 A = '{http://schemas.openxmlformats.org/drawingml/2006/main}'
-# Abar Mid's descent as a share of the font size (700 of 1000 units; its ascent is 1100).
-ABAR_DESCENT = 0.7
 # PowerPoint puts the baseline of a line with a fixed spacing at this share of the spacing from the line's top.
 FIXED_BASELINE = 0.8
+
+
+def _measure_descent(executable):
+    """Render one 11 pt cell with its fixed line spacing and read where its first baseline falls."""
+    import pdfplumber
+    from pptx.util import Emu
+    size = TABLE_PT
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    shape = slide.shapes.add_table(1, 1, Emu(914400), Emu(914400), Emu(3000000), Emu(1500000))
+    cell = shape.table.cell(0, 0)
+    cell.margin_top = cell.margin_bottom = cell.margin_left = cell.margin_right = 0
+    cell._tc.get_or_add_tcPr().set('anchor', 't')
+    paragraph = cell.text_frame.paragraphs[0]
+    run = paragraph.add_run()
+    run.text = 'ععع'
+    run.font.size = Emu(size * 12700)
+    set_font(run._r.get_or_add_rPr())  # Latin, East Asian and Arabic slots: the sample text is Arabic
+    set_line_spacing(paragraph._p, size)
+    spacing = line_spacing(size) / 100
+    with tempfile.TemporaryDirectory(prefix='.baseline-') as temporary:
+        deck = Path(temporary) / 'calibrate.pptx'
+        prs.save(deck)
+        pdf = export_pdf(deck, Path(temporary) / 'calibrate.pdf', soffice=executable, preview=False)
+        with pdfplumber.open(pdf) as document:
+            page = document.pages[0]
+            baselines = [page.height - c['matrix'][5] for c in page.chars if c['text'].strip()]
+    if not baselines:
+        raise RuntimeError('no text in the calibration render')
+    return (spacing - (min(baselines) - 72)) / size
+
+
+_descent = {}
+
+
+def libreoffice_descent(soffice=None):
+    """Where the installed LibreOffice puts the first baseline of a fixed-spacing line, as `spacing - descent x size`.
+
+    The descent depends on the version (0.7 in 25.2, 0.2 in 26.8), so it is
+    measured once per process with a one-cell render. None without soffice or the Abar font, or when the render
+    fails: the preview then moves nothing, and a failure is reported on stderr.
+    """
+    executable = soffice or shutil.which('soffice')
+    if not executable or not abar_installed():  # a substitute font would give a wrong value
+        return None
+    if executable not in _descent:
+        try:
+            _descent[executable] = round(_measure_descent(executable), 3)
+        except Exception as error:  # tried once per process: export_pdf asks for every table
+            print(f'WARNING: could not measure where LibreOffice draws table text ({error}); the preview is not shifted.',
+                  file=sys.stderr)
+            _descent[executable] = None
+    return _descent[executable]
 
 
 def lower_fixed_spacing_text(table):
     """Move the text of `table` down in a disposable copy, to where PowerPoint draws it.
 
-    The tables carry a fixed line spacing of 1.2 times the font size. For such
-    a line LibreOffice keeps the font's whole descent and takes the rest of the
-    spacing as ascent (5.5 pt of 13.2 at 11 pt Abar), so the text sits against
-    the top of its cell and tall letters are cut at the cell edge. PowerPoint
-    puts the baseline at 0.8 of the spacing. The difference is added to the top
-    cell margin and taken from the bottom one, so the row heights and the text
-    block's height stay as they are. Preview only: the measure step does not
-    use it, because it reads the bottom of the last line, which is the same in
-    both programs.
+    The tables carry a fixed line spacing of 1.2 times the font size.
+    PowerPoint puts the baseline of such a line at 0.8 of the spacing from its
+    top; LibreOffice puts it at `spacing - descent x size`, where the descent
+    depends on its version (0.7 in 25.2, 0.2 in 26.8) and is measured once by
+    `libreoffice_descent` (nothing moves when it cannot be measured). The difference is added to the top cell margin and
+    taken from the bottom one, so the row heights and the text block's height
+    stay as they are. A negative difference is left alone (under 0.5 pt).
+    Preview only: the measure step reads baseline distances, which are the same
+    with or without it.
     """
+    descent = libreoffice_descent()
+    if descent is None:
+        return
     for tc in table._tbl.iter(A + 'tc'):
         shifts = []
         for paragraph in tc.iter(A + 'p'):
@@ -54,7 +111,7 @@ def lower_fixed_spacing_text(table):
             if exact is None or not sizes:
                 continue
             spacing, size = int(exact.get('val')) / 100, max(sizes) / 100
-            shifts.append(FIXED_BASELINE * spacing - (spacing - ABAR_DESCENT * size))
+            shifts.append(FIXED_BASELINE * spacing - (spacing - descent * size))
         shift = round(max(shifts, default=0) * 12700)
         if shift <= 0:
             continue
