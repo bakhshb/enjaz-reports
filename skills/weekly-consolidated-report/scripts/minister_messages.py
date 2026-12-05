@@ -8,15 +8,19 @@ Every number and record comes from the delivered PPTX, never from the Excel or
 PDF inputs, so the messages match what the Minister will see. The output is:
 
 - ``<stem>.message-facts.json``: every fact both messages use.
-- ``<stem>.short-message.txt``: the short message, complete except the
-  user's own judgement at the end of the digital line.
+- ``<stem>.short-message.draft.txt``: the short message with every point
+  written; the digital challenge lines are ``[…]`` for the agent to rewrite.
 - ``<stem>.long-message.draft.txt``: the long message with every fixed and
-  counted part written; the parts marked ``[…]`` are rewritten by the agent in
-  formal Arabic from the facts file (see references/minister-summary.md).
+  counted part written; the parts marked ``[…]`` are rewritten by the agent
+  (see references/minister-summary.md).
+
+Both messages follow the structure the user set from his own two messages
+(references/minister-golden.txt is the masked example of that shape).
 
 ``--check <message.txt>`` reads a finished message back and lists what still
 needs the agent's hand: a bracket left in, a number that is not in the facts
-file, a colloquial word or a machine-sounding phrase.
+file, a colloquial word, a machine-sounding phrase or a message that
+breaks the skeleton.
 """
 import argparse
 import json
@@ -28,44 +32,54 @@ from pptx import Presentation
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from report_common import pptx_helpers as helpers, wording
+from report_common import notices, pptx_helpers as helpers, wording
 from validate_report import SPECS
 from weekly_data import COVER_DATE_ID, task_source
 from update_format import update_parts
 
-# Number–noun agreement: (one, two, 3-10, 11+) for each noun and each status.
+# Number–noun agreement: (one, two, 3-10, 11+) for each noun, as the subject or a list item.
 NOUNS = {
     'task': ('مهمة واحدة', 'مهمتان', 'مهام', 'مهمة'),
-    'project': ('مشروع واحد', 'مشروعان', 'مشاريع', 'مشروعا'),
+    'project': ('مشروع واحد', 'مشروعان', 'مشاريع', 'مشروعاً'),
     'transaction': ('معاملة واحدة', 'معاملتان', 'معاملات', 'معاملة'),
 }
+# The same noun after a verb that governs it («بلغ إجمالي المهام …»، «تم إنجاز …»): the dual is «مهمتين».
+ACCUSATIVE_TWO = {'task': 'مهمتين', 'project': 'مشروعين', 'transaction': 'معاملتين'}
 STATUS = {
     ('task', 'مكتملة'): ('مكتملة', 'مكتملتان', 'مكتملة', 'مكتملة'),
     ('task', 'متأخرة'): ('متأخرة', 'متأخرتان', 'متأخرة', 'متأخرة'),
     ('task', 'معلقة'): ('معلقة', 'معلقتان', 'معلقة', 'معلقة'),
-    ('project', 'مكتملة'): ('مكتمل', 'مكتملان', 'مكتملة', 'مكتملا'),
-    ('project', 'متأخرة'): ('متأخر', 'متأخران', 'متأخرة', 'متأخرا'),
+    ('project', 'مكتملة'): ('مكتمل', 'مكتملان', 'مكتملة', 'مكتملاً'),
+    ('project', 'متأخرة'): ('متأخر', 'متأخران', 'متأخرة', 'متأخراً'),
     ('project', 'لم تبدأ'): ('لم يبدأ', 'لم يبدآ', 'لم تبدأ', 'لم يبدأ'),
     ('transaction', 'مكتملة'): ('مكتملة', 'مكتملتان', 'مكتملة', 'مكتملة'),
     ('transaction', 'متأخرة'): ('متأخرة', 'متأخرتان', 'متأخرة', 'متأخرة'),
 }
+# «تسير وفق المخطط» agrees with the counted noun: (one, two, 3 and more).
+RUNS = {'task': ('تسير', 'تسيران', 'تسير'), 'project': ('يسير', 'يسيران', 'تسير'),
+        'transaction': ('تسير', 'تسيران', 'تسير')}
 PLURALS = {'task': 'مهام', 'project': 'مشاريع', 'transaction': 'معاملات'}
-LABELS = {'task': 'المهام', 'project': 'مشاريع سهيل', 'transaction': 'المعاملات'}
-# Statuses that close the counts sentence with «ولا توجد …» when they are zero.
-NEGATIVE = {'task': ('متأخرة', 'معلقة'), 'project': ('متأخرة', 'لم تبدأ'), 'transaction': ('متأخرة',)}
-NEGATIVE_TAIL = {'task': ' ضمن جدول متابعة المهام', 'project': '', 'transaction': ''}
-DISCLAIMER = ('تقيس هذه النسب التقدم في استكمال المتطلبات والأدلة، وتشمل الجاهزية وتحديد تواريخ التنفيذ '
-              'والأعمال المنجزة، وليست نتيجة التقييم النهائي.')
+LABELS = {'task': 'المهام', 'project': 'المشاريع', 'transaction': 'المعاملات'}
+# The user's own sentence (5 December 2026), word for word.
+DISCLAIMER = ('وتعكس هذه النسب مستوى التقدم في استكمال المتطلبات والأدلة ورفع الجاهزية، '
+              'ولا تمثل نتائج التقييم النهائي للمؤشر.')
+SALUTATION = 'السلام عليكم ورحمة الله وبركاته،'
+MINISTER = 'معالي الوزير حفظه الله'
+SHORT_CLOSING = 'مع التحية والتقدير'
+LONG_CLOSING = 'وتفضلوا معاليكم بقبول خالص التحية والتقدير'
+DIGITAL_LINE = 'مؤشر نضج التجربة الرقمية على المخطط'
+PERSPECTIVES_LEAD = 'بلغت نسب الإنجاز في مناظير المؤشر:'
 EMPTY = {
-    'completed_tasks': 'لا توجد مهام مكتملة ضمن التقرير.',
+    'completed_tasks': 'لا توجد مهام منجزة ضمن التقرير.',
     'suhail_updates': 'لم يتضمن التقرير مستجدات لمشاريع سهيل.',
-    'suhail_delayed': 'لا توجد مشاريع متأخرة.',
-    'suhail_challenges': 'لم يتضمن التقرير تحديات لمشاريع سهيل.',
+    'suhail_challenges': 'لم تُرصد أي تحديات ضمن تقرير مشاريع سهيل لهذا الأسبوع.',
     'support': 'لم يتضمن التقرير طلبات دعم مرفوعة لمعاليكم.',
-    'perspective_sectors': 'لم يتضمن التقرير نسب إنجاز للجهات في هذا المنظور.',
-    'perspective_challenges': 'لم يتضمن التقرير تحديات لهذا المنظور.',
+    'support_digital': 'لم يتضمن التقرير طلبات دعم مرفوعة لمعاليكم، إلا أن استكمال العمل على مؤشر نضج التجربة '
+                       'الرقمية يتطلب ما يلي:',
 }
-ORDINALS = ('أولا', 'ثانيا', 'ثالثا', 'رابعا', 'خامسا')
+ORDINALS = ('أولاً', 'ثانياً', 'ثالثاً', 'رابعاً', 'خامساً')
+SECTION_TITLES = {'task': 'المهام المسندة', 'project': 'مشاريع سهيل', 'transaction': 'المعاملات',
+                  'digital': 'مؤشر نضج التجربة الرقمية', 'support': 'الموضوعات التي تتطلب المتابعة والدعم'}
 
 
 def _form(count):
@@ -76,31 +90,70 @@ def _form(count):
     return 2 if 3 <= count % 100 <= 10 else 3
 
 
-def counted(count, kind, status=None):
-    """«مهمتان مكتملتان»، «15 مهمة على المخطط»، «7 مشاريع مكتملة» with the right agreement."""
+def counted(count, kind, status=None, accusative=False):
+    """«مهمتان مكتملتان»، «15 مهمة على المخطط»، «7 مشاريع مكتملة» with the right agreement.
+
+    `accusative` is for a noun a verb governs («بلغ إجمالي المهام مهمتين»، «تم إنجاز مهمتين»).
+    """
     form = _form(count)
-    noun = NOUNS[kind][form]
+    noun = ACCUSATIVE_TWO[kind] if accusative and form == 1 else NOUNS[kind][form]
     text = noun if form < 2 else f'{count} {noun}'
     if status == 'على المخطط':
         return f'{text} على المخطط'
+    if status == 'تسير':
+        return f'{text} {RUNS[kind][min(form, 2)]} وفق المخطط'
     if status:
-        return f'{text} {STATUS[(kind, status)][form]}'
+        adjective = STATUS[(kind, status)][form]
+        if accusative and form == 1:
+            adjective = adjective[:-2] + 'ين'  # «متأخرتان» → «متأخرتين»
+        return f'{text} {adjective}'
     return text
 
 
+def _runs(count, kind):
+    """«مهمة واحدة تسير وفق المخطط»، «مهمتان تسيران …»، «تسير 14 مهمة وفق المخطط»."""
+    if count <= 2:
+        return counted(count, kind, 'تسير')
+    return f'تسير {counted(count, kind)} وفق المخطط'
+
+
 def counts_sentence(kind, total, statuses):
-    """The opening sentence of a section: total, every non-zero status, then the zero problem statuses."""
-    label = LABELS[kind]
+    """The opening sentence of a section, in the user's style.
+
+    `statuses` is a list of (status, value) with «مكتملة»، «على المخطط»، «متأخرة» and, for tasks, «معلقة»,
+    for projects, «لم تبدأ».
+    """
     if not total:
         return f'لم يتضمن التقرير {PLURALS[kind]}.' if kind != 'project' else 'لم يتضمن التقرير مشاريع لسهيل.'
-    parts = [counted(value, kind, status) for status, value in statuses if value]
-    sentence = f'بلغ إجمالي {label} {counted(total, kind)}'
-    if parts:
-        sentence += '، منها ' + ' و'.join(parts)
-    zero = [s for s, v in statuses if s in NEGATIVE[kind] and not v]
+    value = dict(statuses)
+    label = LABELS[kind]
+    head = f'بلغ إجمالي {label} {counted(total, kind, accusative=True)}'
+    plural = PLURALS[kind]
+    if kind == 'task':
+        clauses = []
+        if value.get('مكتملة'):
+            clauses.append(f'تم إنجاز {counted(value["مكتملة"], kind, accusative=True)}')
+        if value.get('على المخطط'):
+            clauses.append(('فيما ' if clauses else '') + _runs(value['على المخطط'], kind))
+        sentence_ = head + ''.join('، ' + c for c in clauses)
+        late = [counted(value[s], kind, s, accusative=True) for s in ('متأخرة', 'معلقة') if value.get(s)]
+        if late:
+            sentence_ += '، و' + ' و'.join(late)
+        zero = [s for s in ('متأخرة', 'معلقة') if not value.get(s)]
+    else:
+        parts = []
+        if value.get('مكتملة'):
+            parts.append(counted(value['مكتملة'], kind, 'مكتملة'))
+        if value.get('على المخطط'):
+            parts.append(counted(value['على المخطط'], kind, 'تسير'))
+        for status in ('متأخرة', 'لم تبدأ'):
+            if value.get(status):
+                parts.append(counted(value[status], kind, status))
+        sentence_ = head + ('، منها ' + ' و'.join(parts) if parts else '')
+        zero = [] if value.get('متأخرة') else ['متأخرة']
     if zero:
-        sentence += f'، ولا توجد {PLURALS[kind]} ' + ' أو '.join(zero) + NEGATIVE_TAIL[kind]
-    return sentence + '.'
+        sentence_ += f'، دون وجود {plural} ' + ' أو '.join(zero)
+    return sentence_ + '.'
 
 
 def sentence(text):
@@ -139,6 +192,44 @@ def _flat(text):
 
 def report_date(prs):
     return helpers.shape_by_id(prs.slides[0], COVER_DATE_ID).text.strip()
+
+
+TITLES = {'التحديات': 'challenges', 'أبرز التحديثات': 'updates'}
+
+
+def _summary_sections(slide, summary):
+    """The updates and the challenges tables of the digital summary slide.
+
+    A hand-edited deck may carry a «التحديات» table (its own table, or a title row inside or after the
+    «أبرز التحديثات» one). Each is found by its title cell and read by its «المنظور» header.
+    """
+    found = {'updates': [], 'challenges': []}
+    for shape in slide.shapes:
+        if not shape.has_table:
+            continue
+        target, headers = ('updates' if shape._element is summary._element else None), None
+        for number, row in enumerate(shape.table.rows):
+            cells = [c.text.strip() for c in row.cells]
+            filled = [c for c in cells if c]
+            if len(set(filled)) == 1 and filled[0] in TITLES and 'المنظور' not in cells:
+                target, headers = TITLES[filled[0]], None
+                continue
+            if target is None or not filled:
+                continue
+            if 'المنظور' in cells:
+                headers = cells
+                continue
+            if number == 1 and headers is None and target == 'updates':
+                headers = cells  # the approved table's header row
+                continue
+            if headers is None:
+                continue
+            record = dict(zip(headers, cells))
+            perspective = record.get('المنظور', '')
+            text = next((v for h, v in record.items() if h != 'المنظور' and v), '')
+            if text:
+                found[target].append({'perspective': perspective, 'text': text})
+    return found
 
 
 def facts(path):
@@ -181,6 +272,7 @@ def facts(path):
         sectors.append({'name': name, 'note': notes.get(digital.NOTE_BOX.format(index + 1)),
                         'metrics': {a: (round(v * 100) if v is not None else None) for a, v in values.items()}})
     summary = digital.summary_table_shape(slide)
+    sections = _summary_sections(slide, summary)
     details, sector_rows = {}, {}
     for detail in map(digital._DetailSlide, digital.detail_slides(prs)):
         entry = details.setdefault(detail.base, {'headings': [], 'updates': [], 'challenges': [], 'rows': {}})
@@ -205,119 +297,118 @@ def facts(path):
                     {'task': task, 'achievement': achievement, 'basis': basis})
     result['digital'] = {
         'metrics': metrics, 'labels': dict(zip(digital.AXES, digital.LABELS)), 'sectors': sectors,
-        'summary_updates': [{'perspective': r['المنظور'], 'text': r['التحديث']} for r in _rows(summary)],
+        'summary_updates': sections['updates'],
+        'summary_challenges': sections['challenges'],
         'sectors_detail': details,
     }
     return result
 
 
-def delayed_sectors(data):
-    """Sectors whose digital notes report a delay («تأخر»), in report order."""
+def short_challenges(data):
+    """The challenge lines of the short message's digital point, as draft lines «[<source text>]».
+
+    They come from the summary slide's «التحديات» table; a deck without one falls back to the sectors'
+    challenges and records a notice, since those must be cut to the main ones.
+    """
     digital = data['digital']
     if not digital:
         return []
-    found = [name for name, entry in digital['sectors_detail'].items()
-             if any('تأخر' in t for t in entry['challenges'] + entry['updates'])]
-    for update in digital['summary_updates']:
-        for sector in digital['sectors']:
-            if 'تأخر' in update['text'] and sector['name'] in update['text'] and sector['name'] not in found:
-                found.append(sector['name'])
-    return found
+    texts = [c['text'] for c in digital.get('summary_challenges', [])]
+    if not texts:
+        for entry in digital['sectors_detail'].values():
+            texts += [t for t in entry['challenges'] if t not in texts]
+        if texts:
+            notices.warn('شريحة ملخص التجربة الرقمية لا تتضمن جدول «التحديات»؛ أخذت سطور التحديات في الرسالة القصيرة '
+                         'من تحديات القطاعات، ويلزم اختصارها إلى أهم التحديات قبل الإرسال.', 'wording')
+    return [f'[{t}]' for t in texts]
 
 
 def short_message(data):
+    """The short message as a draft: every point is written, the challenge lines are «[…]» for the agent."""
     t, p, x = data['tasks'], data['suhail'], data['transactions']
     sources = ' و'.join(data['task_sources']) or 'الجهات المسندة'
     if not (t['delayed'] or t['suspended']):
         tasks = f'جميع المهام المسندة من {sources} على المخطط.'
     else:
-        late = [counted(v, 'task', s) for s, v in (('متأخرة', t['delayed']), ('معلقة', t['suspended'])) if v]
+        late = [counted(v, 'task', s, accusative=True) for s, v in (('متأخرة', t['delayed']), ('معلقة', t['suspended'])) if v]
         tasks = f'المهام المسندة من {sources} على المخطط، عدا ' + ' و'.join(late) + '.'
     transactions = ('لا توجد معاملات متأخرة.' if not x['delayed']
                     else f'توجد {counted(x["delayed"], "transaction", "متأخرة")}.')
     if not (p['delayed'] or p['not_started']):
         suhail = 'مشاريع سهيل على المخطط.'
     else:
-        late = [counted(v, 'project', s) for s, v in (('متأخرة', p['delayed']), ('لم تبدأ', p['not_started'])) if v]
+        late = [counted(v, 'project', s, accusative=True) for s, v in (('متأخرة', p['delayed']), ('لم تبدأ', p['not_started'])) if v]
         suhail = 'مشاريع سهيل على المخطط، عدا ' + ' و'.join(late) + '.'
-    lines = ['معالي الوزير حفظه الله', f'- {tasks}', f'- {transactions}', f'- {suhail}']
+    lines = [MINISTER, f'- {tasks}', f'- {transactions}', f'- {suhail}']
     if data['digital']:
-        digital = 'مؤشر نضج التجربة الرقمية على المخطط'
-        late = delayed_sectors(data)
-        if late:
-            # Only the fact from the facts file; any judgement about it is the user's to add.
-            digital += '، مع تأخر لدى ' + ' و'.join(late)
-        lines.append(f'- {digital}.')
-    lines.append('مع التحية والتقدير')
+        challenges = short_challenges(data)
+        lines.append(f'- {DIGITAL_LINE} مع وجود تحديات' if challenges else f'- {DIGITAL_LINE}.')
+        lines += challenges
+    lines += ['', SHORT_CLOSING]
     return '\n'.join(lines) + '\n'
 
 
-def _percent_sentence(entries):
-    entries = sorted(entries, key=lambda item: -item[1])
-    if not entries:
-        return EMPTY['perspective_sectors']
-    first, *rest = entries
-    text = f'بلغت نسبة الإنجاز لدى {first[0]} {first[1]}%'
-    for name, value in rest:
-        text += f'، ولدى {name} {value}%'
-    return text
+def section_headings(data):
+    """The long message's section headings in order; the draft and the check both read this one list."""
+    keys = ['task', 'project', 'transaction'] + (['digital'] if data['digital'] else []) + ['support']
+    return [f'{ordinal}: {SECTION_TITLES[key]}' for ordinal, key in zip(ORDINALS, keys)]
 
 
 def long_draft(data):
     t, p, x, digital = data['tasks'], data['suhail'], data['transactions'], data['digital']
-    parts = 'المهام ومشاريع سهيل والمعاملات' + (' ومؤشر نضج التجربة الرقمية' if digital else '')
-    out = ['معالي الوزير حفظه الله', '', 'السلام عليكم ورحمة الله وبركاته،', '',
-           f'أرفع لمعاليكم ملخص تقرير الإنجاز الأسبوعي المحدث بتاريخ {data["date"]}م، ويشمل {parts}.', '']
-    sections = iter(ORDINALS)
-    out += [f'{next(sections)}: المهام', '',
+    parts = 'مستجدات المهام المسندة، ومشاريع سهيل، والمعاملات' + ('، ومؤشر نضج التجربة الرقمية' if digital else '')
+    headings = iter(section_headings(data))
+    out = [SALUTATION, '',
+           f'أرفع لمعاليكم ملخص تقرير الإنجاز الأسبوعي المحدث بتاريخ {data["date"]}م، والمتضمن {parts}، '
+           'وذلك على النحو الآتي:', '']
+    out += [next(headings),
             counts_sentence('task', t['total'], [('مكتملة', t['completed']), ('على المخطط', t['on_plan']),
-                                                 ('متأخرة', t['delayed']), ('معلقة', t['suspended'])]), '']
-    for title, label in (('المهام المكتملة', 'المهام المكتملة'), ('المهام المتأخرة', 'المهام المتأخرة'),
+                                                 ('متأخرة', t['delayed']), ('معلقة', t['suspended'])])]
+    for title, label in (('المهام المكتملة', 'المهام المنجزة'), ('المهام المتأخرة', 'المهام المتأخرة'),
                          ('المهام المعلقة', 'المهام المعلقة')):
         rows = t['tables'][title]
         if not rows and title != 'المهام المكتملة':
             continue
-        out += [f'{label}:', '']
+        out.append(f'{label}:')
         if not rows:
-            out += [EMPTY['completed_tasks'], '']
-        for number, row in enumerate(rows, 1):
-            out += [f'{number}. {row["القطاع"]}', '', f'المهمة: {sentence(row["المهمة"])}', '',
-                    f'المستجد: {sentence(row.get("ملاحظات", row.get("التحديث", ""))) or "لم يتضمن التقرير مستجدا لهذه المهمة."}', '']
-    out += [f'{next(sections)}: مشاريع سهيل', '',
+            out.append(EMPTY['completed_tasks'])
+        for row in rows:
+            note = _flat(row.get('ملاحظات', row.get('التحديث', '')))
+            out.append(f'[{row["القطاع"]}: {row["المهمة"].strip().rstrip(".")}' + (f'؛ {note}' if note else '') + ']')
+    out += ['', next(headings),
             counts_sentence('project', p['total'], [('مكتملة', p['completed']), ('على المخطط', p['on_plan']),
-                                                    ('متأخرة', p['delayed']), ('لم تبدأ', p['not_started'])]), '']
-    for title, label, header, empty in (('أبرز التحديثات', 'أبرز المستجدات', 'التحديث', 'suhail_updates'),
-                                        ('المشاريع المتأخرة', 'المشاريع المتأخرة', 'ملاحظات', 'suhail_delayed'),
-                                        ('التحديات', 'التحديات', 'التحدي', 'suhail_challenges')):
-        rows = p['tables'][title]
-        if not rows and title == 'المشاريع المتأخرة':
-            continue
-        out += [f'{label}:', '']
-        out += [f'- {row["المشروع"]}: [{_flat(row[header])}]' for row in rows] or [EMPTY[empty]]
-        out.append('')
-    out += [f'{next(sections)}: المعاملات', '',
+                                                    ('متأخرة', p['delayed']), ('لم تبدأ', p['not_started'])])]
+    updates = p['tables']['أبرز التحديثات']
+    out.append('أبرز المستجدات:')
+    out += [f'{row["المشروع"]}: [{_flat(row["التحديث"])}]' for row in updates] or [EMPTY['suhail_updates']]
+    late = p['tables']['المشاريع المتأخرة']
+    if late:
+        out.append('المشاريع المتأخرة:')
+        out += [f'{row["المشروع"]}: [{_flat(row["ملاحظات"])}]' for row in late]
+    challenges = p['tables']['التحديات']
+    if challenges:
+        out.append('أبرز التحديات:')
+        out += [f'{row["المشروع"]}: [{_flat(row["التحدي"])}]' for row in challenges]
+    else:
+        out.append(EMPTY['suhail_challenges'])
+    out += ['', next(headings),
             counts_sentence('transaction', x['total'], [('مكتملة', x['completed']), ('على المخطط', x['on_plan']),
                                                         ('متأخرة', x['delayed'])]), '']
     if digital:
         labels, metrics = digital['labels'], digital['metrics']
-        listing = '، '.join(f'{"و" if i else ""}{labels[a]} {metrics[a]}' for i, a in enumerate(labels))
-        out += [f'{next(sections)}: مؤشر نضج التجربة الرقمية', '',
-                'بلغت نسب الإنجاز في مناظير المؤشر الأربعة: ' + listing + '.', '', DISCLAIMER, '']
-        noted = [s for s in digital['sectors'] if s['note']]
-        for number, (axis, label) in enumerate(labels.items(), 1):
-            entries = [(s['name'], s['metrics'][axis]) for s in digital['sectors'] if s['metrics'][axis] is not None]
-            line = _percent_sentence(entries)
-            if number == 1 and noted:
-                line += '، أما [' + '؛ '.join(f'{s["name"]}: {s["note"]}' for s in noted) + ']'
-            out += [f'{number}. منظور {label} (نسبة الإنجاز {metrics[axis]})', '', f'- {line}.',
-                    '- [المستجدات]', '- أبرز التحديات: [التحديات]', '']
-    out += [f'{next(sections)}: طلبات الدعم المرفوعة لمعاليكم', '']
+        out += [next(headings), PERSPECTIVES_LEAD] + [f'{labels[a]}: {metrics[a]}.' for a in labels]
+        out += [DISCLAIMER, 'أبرز المستجدات:']
+        out += [f'{label}: [المستجدات ونسب الجهات إن لزم]' for label in labels.values()]
+        out += ['أبرز التحديات القائمة:', '[الموضوع: الوصف]', '']
+    out.append(next(headings))
     support = t['tables']['طلبات الدعم']
     if support:
-        out += [f'- {r["المهمة"]} ({r["القطاع"]}): {r["طلب الدعم"]}' for r in support] + ['']
+        out += [f'{r["المهمة"]} ({r["القطاع"]}): {r["طلب الدعم"]}' for r in support]
+    elif digital:
+        out += [EMPTY['support_digital'], '[المطلوب سطراً سطراً من تحديات التقرير، أو احذف الجملة الثانية]']
     else:
-        out += [EMPTY['support'] + '[ والمطلوب لاستكمال العمل: …]', '']
-    out.append('وتفضلوا بقبول خالص التحية والتقدير.')
+        out.append(EMPTY['support'])
+    out += ['', LONG_CLOSING]
     return '\n'.join(out) + '\n'
 
 
@@ -326,15 +417,55 @@ ARABIC_DIGITS = str.maketrans('٠١٢٣٤٥٦٧٨٩', '0123456789')
 LIST_NUMBER = re.compile(r'^\s*\d+[.)]\s')
 
 
+def structure_findings(lines, data):
+    """Whether a finished message keeps the skeleton of the user's own message (short or long)."""
+    findings = []
+    nonblank = [line for line in lines if line.strip()]
+    if not nonblank:
+        return ['الرسالة فارغة.']
+    if nonblank[0].strip() == MINISTER:
+        if lines[-1:] and not lines[-1].strip():
+            lines = lines[:-1]
+        if not lines or lines[-1].strip() != SHORT_CLOSING:
+            findings.append(f'الرسالة القصيرة تنتهي بسطر «{SHORT_CLOSING}».')
+        elif len(lines) < 2 or lines[-2].strip():
+            findings.append(f'يلزم سطر فارغ قبل «{SHORT_CLOSING}».')
+        points = [line for line in nonblank[1:4]]
+        if len(points) < 3 or any(not line.startswith('- ') for line in points):
+            findings.append('النقاط الثلاث الأولى في الرسالة القصيرة تبدأ بـ «- ».')
+        return findings
+    if nonblank[0].strip() != SALUTATION:
+        findings.append(f'الرسالة الطويلة تبدأ بسطر «{SALUTATION}»، والرسالة القصيرة تبدأ بسطر «{MINISTER}».')
+    present = [line.strip() for line in lines]
+    position = -1
+    for heading in section_headings(data):
+        if heading not in present:
+            findings.append(f'عنوان القسم «{heading}» غير موجود كما هو.')
+        else:
+            index = present.index(heading)
+            if index < position:
+                findings.append(f'عنوان القسم «{heading}» ليس في ترتيبه.')
+            position = max(position, index)
+    if data['digital'] and DISCLAIMER not in present:
+        findings.append('جملة «وتعكس هذه النسب …» غير موجودة كما هي.')
+    if nonblank[-1].strip() != LONG_CLOSING:
+        findings.append(f'الرسالة الطويلة تنتهي بسطر «{LONG_CLOSING}» دون نقطة.')
+    for number, line in enumerate(lines, 1):
+        if line.lstrip().startswith('-') or LIST_NUMBER.match(line.translate(ARABIC_DIGITS)):
+            findings.append(f'السطر {number}: الرسالة الطويلة بلا نقاط «-» ولا ترقيم «1.»؛ اكتب كل بند في سطر.')
+    return findings
+
+
 def check_message(text, data):
     """What a finished message still needs, as a list of Arabic findings (empty when it is ready).
 
-    A bracket or «…» left from the draft, a number that is not in the facts
-    file, a colloquial word, a machine-sounding phrase, or markup. Latin
-    words are listed as a reminder to write well-known names in Arabic letters.
+    A bracket or «…» left from the draft, a number that is not in the facts file, a colloquial word, a
+    machine-sounding phrase, markup, a Latin word that the report does not itself use, and a message that
+    does not keep the skeleton of the user's own. The user's fixed disclaimer sentence is not reviewed.
     """
-    findings = []
-    known = set(NUMBER.findall(json.dumps(data, ensure_ascii=False).translate(ARABIC_DIGITS)))
+    findings = structure_findings(text.splitlines(), data)
+    facts_text = json.dumps(data, ensure_ascii=False)
+    known = set(NUMBER.findall(facts_text.translate(ARABIC_DIGITS)))
     for number, line in enumerate(text.splitlines(), 1):
         where = f'السطر {number}'
         if '[' in line or ']' in line or '…' in line:
@@ -343,10 +474,10 @@ def check_message(text, data):
         for value in NUMBER.findall(body):
             if value not in known and value.replace(',', '.') not in known:
                 findings.append(f'{where}: الرقم {value} غير موجود في ملف الحقائق؛ لا تضف رقما ليس في التقرير.')
-        findings += wording.review(line, where)
-        latin = wording.latin_words(line)
+        findings += wording.review(line.replace(DISCLAIMER, ''), where)
+        latin = [w for w in (w.rstrip('._-') for w in wording.latin_words(line)) if w not in facts_text]
         if latin:
-            findings.append(f'{where}: كلمات بحروف لاتينية ({"، ".join(latin)})؛ اكتب الاسم المعروف بحروف عربية إن وجد.')
+            findings.append(f'{where}: كلمات بحروف لاتينية ليست في التقرير ({"، ".join(latin)})؛ اكتبها بحروف عربية أو احذفها.')
     return findings
 
 
@@ -372,8 +503,14 @@ def main(argv=None):
     folder.mkdir(parents=True, exist_ok=True)
     stem = report.stem
     (folder / f'{stem}.message-facts.json').write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding='utf-8')
-    (folder / f'{stem}.short-message.txt').write_text(short_message(data), encoding='utf-8')
+    stale = folder / f'{stem}.short-message.txt'
+    if stale.exists():
+        stale.unlink()
+    short = folder / f'{stem}.short-message.draft.txt'
+    short.write_text(short_message(data), encoding='utf-8')
     (folder / f'{stem}.long-message.draft.txt').write_text(long_draft(data), encoding='utf-8')
+    notices.save(folder / f'{stem}.message-facts.json')
+    print(short)
     print(folder / f'{stem}.long-message.draft.txt')
     return 0
 
