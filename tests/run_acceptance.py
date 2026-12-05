@@ -68,8 +68,8 @@ def run_unit(unit, pattern):
     seconds = time.time() - start
     ran = re.search(r'^Ran (\d+) tests?', proc.stdout, re.M)
     skipped = re.search(r'skipped=(\d+)', proc.stdout)
-    # Python 3.12 exits 5 when -k leaves a unit with no tests; that is not a failure.
-    ok = proc.returncode == 0 or (proc.returncode == 5 and ran and ran.group(1) == '0')
+    # Python 3.12 exits 5 when a unit runs no test (-k left none, or all skipped on 3.12.0); that is not a failure.
+    ok = proc.returncode == 0 or (proc.returncode == 5 and ran is not None and 'FAILED' not in proc.stdout)
     return dict(unit=unit, ok=bool(ok), seconds=seconds, output=proc.stdout,
                 ran=int(ran.group(1)) if ran else 0, skipped=int(skipped.group(1)) if skipped else 0,
                 crashed=ran is None)

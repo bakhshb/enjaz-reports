@@ -14,8 +14,8 @@ import tempfile
 from pptx import Presentation
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from report_common.table_typography import (all_tables, reverse_table_columns, DEFAULT_INSET, TABLE_FONT, TABLE_PT,
-                                            line_spacing, set_line_spacing)
+from report_common.table_typography import (all_tables, reverse_table_columns, DEFAULT_INSET, TABLE_PT,
+                                            line_spacing, set_font, set_line_spacing)
 from report_common.status_styles import publish
 
 
@@ -49,7 +49,7 @@ def _measure_descent(executable):
     run = paragraph.add_run()
     run.text = 'ععع'
     run.font.size = Emu(size * 12700)
-    run.font.name = TABLE_FONT
+    set_font(run._r.get_or_add_rPr())  # Latin, East Asian and Arabic slots: the sample text is Arabic
     set_line_spacing(paragraph._p, size)
     spacing = line_spacing(size) / 100
     with tempfile.TemporaryDirectory(prefix='.baseline-') as temporary:
@@ -71,8 +71,7 @@ def libreoffice_descent(soffice=None):
     """Where the installed LibreOffice puts the first baseline of a fixed-spacing line, as `spacing - descent x size`.
 
     The descent depends on the version (0.7 in 25.2, 0.2 in 26.8), so it is
-    measured once per process with a one-cell render (a failed render is tried
-    again next time). None without soffice or the Abar font, or when the render
+    measured once per process with a one-cell render. None without soffice or the Abar font, or when the render
     fails: the preview then moves nothing, and a failure is reported on stderr.
     """
     executable = soffice or shutil.which('soffice')
@@ -81,10 +80,10 @@ def libreoffice_descent(soffice=None):
     if executable not in _descent:
         try:
             _descent[executable] = round(_measure_descent(executable), 3)
-        except Exception as error:
+        except Exception as error:  # tried once per process: export_pdf asks for every table
             print(f'WARNING: could not measure where LibreOffice draws table text ({error}); the preview is not shifted.',
                   file=sys.stderr)
-            return None
+            _descent[executable] = None
     return _descent[executable]
 
 
