@@ -70,9 +70,9 @@ LONG_CLOSING = 'وتفضلوا معاليكم بقبول خالص التحية �
 DIGITAL_LINE = 'مؤشر نضج التجربة الرقمية على المخطط'
 PERSPECTIVES_LEAD = 'بلغت نسب الإنجاز في مناظير المؤشر:'
 EMPTY = {
-    'completed_tasks': 'لا توجد مهام منجزة ضمن التقرير.',
     'suhail_updates': 'لم يتضمن التقرير مستجدات لمشاريع سهيل.',
     'suhail_challenges': 'لم تُرصد أي تحديات ضمن تقرير مشاريع سهيل لهذا الأسبوع.',
+    'digital_challenges': 'لم يتضمن التقرير تحديات قائمة.',
     'support': 'لم يتضمن التقرير طلبات دعم مرفوعة لمعاليكم.',
     'support_digital': 'لم يتضمن التقرير طلبات دعم مرفوعة لمعاليكم، إلا أن استكمال العمل على مؤشر نضج التجربة '
                        'الرقمية يتطلب ما يلي:',
@@ -121,14 +121,13 @@ def counts_sentence(kind, total, statuses):
     """The opening sentence of a section, in the user's style.
 
     `statuses` is a list of (status, value) with «مكتملة»، «على المخطط»، «متأخرة» and, for tasks, «معلقة»,
-    for projects, «لم تبدأ».
+    for projects, «لم تبدأ». Only the non-zero counts are written; a zero is never stated.
     """
     if not total:
         return f'لم يتضمن التقرير {PLURALS[kind]}.' if kind != 'project' else 'لم يتضمن التقرير مشاريع لسهيل.'
     value = dict(statuses)
     label = LABELS[kind]
     head = f'بلغ إجمالي {label} {counted(total, kind, accusative=True)}'
-    plural = PLURALS[kind]
     if kind == 'task':
         clauses = []
         if value.get('مكتملة'):
@@ -139,7 +138,6 @@ def counts_sentence(kind, total, statuses):
         late = [counted(value[s], kind, s, accusative=True) for s in ('متأخرة', 'معلقة') if value.get(s)]
         if late:
             sentence_ += '، و' + ' و'.join(late)
-        zero = [s for s in ('متأخرة', 'معلقة') if not value.get(s)]
     else:
         parts = []
         if value.get('مكتملة'):
@@ -150,9 +148,6 @@ def counts_sentence(kind, total, statuses):
             if value.get(status):
                 parts.append(counted(value[status], kind, status))
         sentence_ = head + ('، منها ' + ' و'.join(parts) if parts else '')
-        zero = [] if value.get('متأخرة') else ['متأخرة']
-    if zero:
-        sentence_ += f'، دون وجود {plural} ' + ' أو '.join(zero)
     return sentence_ + '.'
 
 
@@ -226,7 +221,8 @@ def _summary_sections(slide, summary):
                 continue
             record = dict(zip(headers, cells))
             perspective = record.get('المنظور', '')
-            text = next((v for h, v in record.items() if h != 'المنظور' and v), '')
+            # The approved table has a «#» column: the text is the update or challenge column, never the number.
+            text = next((v for h, v in record.items() if h not in ('المنظور', '#') and v), '')
             if text:
                 found[target].append({'perspective': perspective, 'text': text})
     return found
@@ -275,7 +271,7 @@ def facts(path):
     sections = _summary_sections(slide, summary)
     details, sector_rows = {}, {}
     for detail in map(digital._DetailSlide, digital.detail_slides(prs)):
-        entry = details.setdefault(detail.base, {'headings': [], 'updates': [], 'challenges': [], 'rows': {}})
+        entry = details.setdefault(detail.base, {'headings': [], 'updates': [], 'rows': {}})
         rows = sector_rows.setdefault(detail.base, {'cards': {axis: detail.card(axis) for axis in digital.AXES},
                                                     'rows': []})['rows']
         for row in detail.rows:
@@ -285,8 +281,9 @@ def facts(path):
             if digital.is_heading(row):
                 entry['headings'].append(row[0])
         for table in detail.notes:
-            entry[digital.NOTE_KEYS[table.cell(0, 0).text.strip()]].extend(
-                digital._plain(r.cells[1].text).strip() for r in list(table.rows)[2:])
+            # Digital challenges come only from the summary slide's «التحديات» table, never from a sector.
+            if digital.NOTE_KEYS[table.cell(0, 0).text.strip()] == 'updates':
+                entry['updates'].extend(digital._plain(r.cells[1].text).strip() for r in list(table.rows)[2:])
     # Requirement rows by perspective, with the same perspective the slides give each row.
     for title, sector in sector_rows.items():
         for index, axis in digital.row_axes(sector).items():
@@ -304,23 +301,19 @@ def facts(path):
     return result
 
 
-def short_challenges(data):
-    """The challenge lines of the short message's digital point, as draft lines «[<source text>]».
+def summary_challenges(data):
+    """The digital challenges: only the summary slide's «التحديات» table, in its order."""
+    return (data['digital'] or {}).get('summary_challenges', [])
 
-    They come from the summary slide's «التحديات» table; a deck without one falls back to the sectors'
-    challenges and records a notice, since those must be cut to the main ones.
-    """
-    digital = data['digital']
-    if not digital:
-        return []
-    texts = [c['text'] for c in digital.get('summary_challenges', [])]
-    if not texts:
-        for entry in digital['sectors_detail'].values():
-            texts += [t for t in entry['challenges'] if t not in texts]
-        if texts:
-            notices.warn('شريحة ملخص التجربة الرقمية لا تتضمن جدول «التحديات»؛ أخذت سطور التحديات في الرسالة القصيرة '
-                         'من تحديات القطاعات، ويلزم اختصارها إلى أهم التحديات قبل الإرسال.', 'wording')
-    return [f'[{t}]' for t in texts]
+
+def short_challenges(data):
+    """The challenge lines of the short message's digital point, as draft lines «[<perspective>: <full text>]»."""
+    return [f'[{c["perspective"]}: {c["text"]}]' for c in summary_challenges(data)]
+
+
+def _with_late(base, parts):
+    """«<base>، مع وجود <…>.» where `parts` is a list of (count, singular, plural) late phrases."""
+    return base + '، مع وجود ' + ' و'.join(one if n == 1 else many for n, one, many in parts) + '.'
 
 
 def short_message(data):
@@ -330,15 +323,20 @@ def short_message(data):
     if not (t['delayed'] or t['suspended']):
         tasks = f'جميع المهام المسندة من {sources} على المخطط.'
     else:
-        late = [counted(v, 'task', s, accusative=True) for s, v in (('متأخرة', t['delayed']), ('معلقة', t['suspended'])) if v]
-        tasks = f'المهام المسندة من {sources} على المخطط، عدا ' + ' و'.join(late) + '.'
-    transactions = ('لا توجد معاملات متأخرة.' if not x['delayed']
-                    else f'توجد {counted(x["delayed"], "transaction", "متأخرة")}.')
+        late = [(v, f'مهمة {w}', f'مهام {w}') for w, v in (('متأخرة', t['delayed']), ('معلقة', t['suspended'])) if v]
+        if len(late) == 2:  # one shared noun: «مهام متأخرة ومعلقة»
+            noun = 'مهمة' if t['delayed'] == t['suspended'] == 1 else 'مهام'
+            late = [(2 if noun == 'مهام' else 1, f'{noun} متأخرة ومعلقة', f'{noun} متأخرة ومعلقة')]
+        tasks = _with_late(f'المهام المسندة من {sources} على المخطط', late)
+    transactions = ('المعاملات على المخطط.' if not x['delayed']
+                    else _with_late('المعاملات على المخطط',
+                                    [(x['delayed'], 'معاملة متأخرة', 'معاملات متأخرة')]))
     if not (p['delayed'] or p['not_started']):
         suhail = 'مشاريع سهيل على المخطط.'
     else:
-        late = [counted(v, 'project', s, accusative=True) for s, v in (('متأخرة', p['delayed']), ('لم تبدأ', p['not_started'])) if v]
-        suhail = 'مشاريع سهيل على المخطط، عدا ' + ' و'.join(late) + '.'
+        late = [(v, one, many) for v, one, many in ((p['delayed'], 'مشروع متأخر', 'مشاريع متأخرة'),
+                                                    (p['not_started'], 'مشروع لم يبدأ', 'مشاريع لم تبدأ')) if v]
+        suhail = _with_late('مشاريع سهيل على المخطط', late)
     lines = [MINISTER, f'- {tasks}', f'- {transactions}', f'- {suhail}']
     if data['digital']:
         challenges = short_challenges(data)
@@ -367,11 +365,9 @@ def long_draft(data):
     for title, label in (('المهام المكتملة', 'المهام المنجزة'), ('المهام المتأخرة', 'المهام المتأخرة'),
                          ('المهام المعلقة', 'المهام المعلقة')):
         rows = t['tables'][title]
-        if not rows and title != 'المهام المكتملة':
-            continue
-        out.append(f'{label}:')
         if not rows:
-            out.append(EMPTY['completed_tasks'])
+            continue  # no rows, no heading: the counts sentence already says what there is
+        out.append(f'{label}:')
         for row in rows:
             note = _flat(row.get('ملاحظات', row.get('التحديث', '')))
             out.append(f'[{row["القطاع"]}: {row["المهمة"].strip().rstrip(".")}' + (f'؛ {note}' if note else '') + ']')
@@ -399,12 +395,14 @@ def long_draft(data):
         out += [next(headings), PERSPECTIVES_LEAD] + [f'{labels[a]}: {metrics[a]}.' for a in labels]
         out += [DISCLAIMER, 'أبرز المستجدات:']
         out += [f'{label}: [المستجدات ونسب الجهات إن لزم]' for label in labels.values()]
-        out += ['أبرز التحديات القائمة:', '[الموضوع: الوصف]', '']
+        out.append('أبرز التحديات القائمة:')
+        out += short_challenges(data) or [EMPTY['digital_challenges']]
+        out.append('')
     out.append(next(headings))
     support = t['tables']['طلبات الدعم']
     if support:
         out += [f'{r["المهمة"]} ({r["القطاع"]}): {r["طلب الدعم"]}' for r in support]
-    elif digital:
+    elif digital and summary_challenges(data):
         out += [EMPTY['support_digital'], '[المطلوب سطراً سطراً من تحديات التقرير، أو احذف الجملة الثانية]']
     else:
         out.append(EMPTY['support'])
@@ -468,6 +466,38 @@ def _values(data):
         yield data
 
 
+ZERO_COUNT = re.compile(r'(?<![\d.,/٠-٩A-Za-z])[0٠](?![\d.,%٠-٩A-Za-z])')
+ZERO_PHRASE = re.compile(r'(?:دون وجود|لا توجد)\s+(?:\S+\s+){0,3}?(?:متأخر|معلق|لم تبدأ|منجز)')
+SHORT_DIGITAL = '- ' + DIGITAL_LINE
+
+
+def _challenge_lines(lines, data):
+    """(line number, text) of the challenge lines of a short or a long message, up to the blank line."""
+    for index, line in enumerate(lines):
+        if line.strip().startswith(SHORT_DIGITAL) or line.strip() == 'أبرز التحديات القائمة:':
+            block = []
+            for number, text in enumerate(lines[index + 1:], index + 2):
+                if not text.strip():
+                    break
+                block.append((number, text))
+            return block
+    return []
+
+
+def length_findings(lines, data):
+    """A challenge line must keep the meaning of its source row: at least 60% of the source's words."""
+    sources = [c['text'] for c in summary_challenges(data)]
+    block = _challenge_lines(lines, data)
+    if not sources or len(block) != len(sources):
+        return []
+    findings = []
+    for (number, line), source in zip(block, sources):
+        described = line.split(':', 1)[1] if ':' in line else line
+        if len(described.split()) < 0.6 * len(source.split()):
+            findings.append(f'السطر {number}: التحدي مختصر؛ اكتبه كاملاً بمعناه.')
+    return findings
+
+
 def check_message(text, data):
     """What a finished message still needs, as a list of Arabic findings (empty when it is ready).
 
@@ -475,7 +505,7 @@ def check_message(text, data):
     machine-sounding phrase, markup, a Latin word that the report does not itself use, and a message that
     does not keep the skeleton of the user's own. The user's fixed disclaimer sentence is not reviewed.
     """
-    findings = structure_findings(text.splitlines(), data)
+    findings = structure_findings(text.splitlines(), data) + length_findings(text.splitlines(), data)
     facts_text = json.dumps(data, ensure_ascii=False)
     report_latin = {w.lower() for w in re.findall(r'[A-Za-z][A-Za-z0-9.]*[A-Za-z0-9]|[A-Za-z]', ' '.join(_values(data)))}
     known = set(NUMBER.findall(facts_text.translate(ARABIC_DIGITS)))
@@ -484,6 +514,8 @@ def check_message(text, data):
         if '[' in line or ']' in line or '…' in line:
             findings.append(f'{where}: بقي فيه جزء من المسودة بين قوسين أو «…»؛ اكتبه من ملف الحقائق أو احذفه.')
         body = LIST_NUMBER.sub('', line.translate(ARABIC_DIGITS))
+        if ZERO_COUNT.search(line) or ZERO_PHRASE.search(line):
+            findings.append(f'{where}: لا يُذكر العدد الصفري؛ اكتب الأعداد غير الصفرية فقط.')
         for value in NUMBER.findall(body):
             if value not in known and value.replace(',', '.') not in known:
                 findings.append(f'{where}: الرقم {value} غير موجود في ملف الحقائق؛ لا تضف رقما ليس في التقرير.')
