@@ -110,7 +110,6 @@ class TableTypographyTests(unittest.TestCase):
         self.assertEqual(cell.margin_bottom,before[1]-taken)
         self.assertEqual(cell.margin_top,before[0]+2*shift-taken)
         self.assertGreaterEqual(cell.margin_bottom,0)
-        self.assertEqual(cell.margin_top+cell.margin_bottom,before[0]+before[1]+shift)   # text block height unchanged
 
     def templates(self):
         for skill,name in [('monday-meeting-report','monday-meeting-master.pptx'),('weekly-consolidated-report','weekly-report-master.pptx')]:

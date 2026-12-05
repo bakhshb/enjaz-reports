@@ -64,21 +64,28 @@ def _measure_descent(executable):
     return (spacing - (min(baselines) - 72)) / size
 
 
-@functools.lru_cache(maxsize=None)
+_descent = {}
+
+
 def libreoffice_descent(soffice=None):
     """Where the installed LibreOffice puts the first baseline of a fixed-spacing line, as `spacing - descent x size`.
 
     The descent depends on the version (0.7 in 25.2, 0.2 in 26.8), so it is
-    measured once per process with a one-cell render. None without soffice or
-    the Abar font, or when the render fails: the preview then moves nothing.
+    measured once per process with a one-cell render (a failed render is tried
+    again next time). None without soffice or the Abar font, or when the render
+    fails: the preview then moves nothing, and a failure is reported on stderr.
     """
     executable = soffice or shutil.which('soffice')
     if not executable or not abar_installed():  # a substitute font would give a wrong value
         return None
-    try:
-        return round(_measure_descent(executable), 3)
-    except Exception:
-        return None
+    if executable not in _descent:
+        try:
+            _descent[executable] = round(_measure_descent(executable), 3)
+        except Exception as error:
+            print(f'WARNING: could not measure where LibreOffice draws table text ({error}); the preview is not shifted.',
+                  file=sys.stderr)
+            return None
+    return _descent[executable]
 
 
 def lower_fixed_spacing_text(table):

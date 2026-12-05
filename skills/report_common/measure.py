@@ -49,7 +49,7 @@ def _inset(tr, name):
 
 def _spacing(tr):
     """The row's fixed line spacing in EMU: the largest `a:spcPts`, else the builders' spacing for the largest font size."""
-    points = [int(n.get('val')) / 100 for n in tr.iter(_q('spcPts'))]
+    points = [int(n.get('val')) / 100 for line in tr.iter(_q('lnSpc')) for n in line.iter(_q('spcPts'))]  # not spcBef/spcAft
     if not points:
         sizes = [int(n.get('sz')) / 100 for n in tr.iter(_q('rPr'), _q('endParaRPr')) if n.get('sz')]
         points = [line_spacing(max(sizes, default=TABLE_PT)) / 100]
