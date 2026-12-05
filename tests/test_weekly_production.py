@@ -7,6 +7,7 @@ from pptx import Presentation
 from pptx.dml.color import RGBColor
 from xml.etree import ElementTree as ET
 import run_weekly_workflow as workflow
+from test_weekly_digital_maturity import assert_plain_notices
 
 weekly=workflow.weekly
 gate=workflow.weekly_validation
@@ -179,8 +180,7 @@ class WeeklyProductionTests(unittest.TestCase):
         result=gate.validate(self.deck,self.case/'tasks.xlsx',self.case/'projects.xlsx',self.case/'transactions.xlsx',strict=False)
         self.assertTrue(any('Unsupported' in w for w in result['warnings']))
         # No notice written for the user is English.
-        for n in found:
-            self.assertFalse(any('A'<=ch<='Z' or 'a'<=ch<='z' for ch in n['message'].replace('Abar Mid','').replace('LibreOffice','').replace('--measure','')), n['message'])
+        assert_plain_notices(self,[n['message'] for n in found],allowed=('Abar Mid','LibreOffice','--measure'),dashes=False)
         import validate_report
         self.assertEqual(validate_report.arabic_finding('Tables overlap on slide 4'),'الشريحة 4: جدولان متداخلان')
         self.assertEqual(validate_report.arabic_finding('Something new on slide 7'),'ملاحظة من فحص التقرير في الشريحة 7 تحتاج مراجعة يدوية.')
@@ -197,7 +197,7 @@ class WeeklyProductionTests(unittest.TestCase):
         measurements=self.case/'layout.json';measurements.write_text(json.dumps(evidence),encoding='utf-8')
         with contextlib.redirect_stdout(io.StringIO()):weekly.main(self.args()+['--measurements',str(measurements)])
         self.check()
-        before=self.deck.read_bytes();evidence['hashes']['tasks']='stale'
+        evidence['hashes']['tasks']='stale'
         measurements.write_text(json.dumps(evidence),encoding='utf-8')
         # A stale file no longer stops the build: its heights are dropped, a notice says so, and the build is provisional.
         with contextlib.redirect_stdout(io.StringIO()) as printed,contextlib.redirect_stderr(io.StringIO()):weekly.main(self.args()+['--measurements',str(measurements)])

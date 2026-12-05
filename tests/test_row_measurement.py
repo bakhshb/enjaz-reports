@@ -168,7 +168,6 @@ class DateTextTests(unittest.TestCase):
 class SectorMeasurementTests(unittest.TestCase):
     def test_rows_fit_measured_text_after_rebuild(self):
         sys.path.insert(0,str(SECTOR))
-        import split_report as splitter
         with tempfile.TemporaryDirectory() as directory:
             out=Path(directory)/'out'
             result=run(SECTOR/'split_report.py',DIGITAL,'--outdir',out,'--only','وكالة شؤون الحج')
@@ -192,77 +191,88 @@ class SectorMeasurementTests(unittest.TestCase):
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
 
 
-@unittest.skipUnless(LIBREOFFICE,'LibreOffice is required')
-class ConsolidatedMeasurementTests(unittest.TestCase):
-    def test_libreoffice_measurements_rebuild_and_validate(self):
+class NormalScenario:
+    """One built 'normal' scenario shared by the two classes below; each test only adds its own files to it."""
+    directory=None
+
+    @classmethod
+    def setUpClass(cls):
         import run_weekly_workflow as workflow
-        with tempfile.TemporaryDirectory() as directory:
-            root=Path(directory)
-            with contextlib.redirect_stdout(io.StringIO()):workflow.scenario(root,'normal')
-            # The files the builders save (weekly, Monday, every sector deck) carry the fixed spacing in every table paragraph.
-            decks=[root/'weekly.pptx',root/'monday.pptx',*sorted((root/'sectors').glob('*.pptx'))]
-            self.assertGreater(len(decks),2)
-            for deck in decks:self.assertEqual(spacing_faults(deck),[])
-            inputs=['--tasks',root/'tasks.xlsx','--suhail',root/'projects.xlsx','--transactions',root/'transactions.xlsx']
-            result=run(WEEKLY/'measure_layout.py','--report',root/'weekly.pptx',*inputs)
-            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-            layout=root/'weekly.layout.json'
-            data=json.loads(layout.read_text(encoding='utf-8'))
-            self.assertEqual(data['typography'],'11pt-line-1.2-updates-v4')
-            self.assertTrue(data['tables'])
-            # Summary tables carry rows measured with the compact margins at every summary size, 11 included.
-            summaries=[entry for entry in data['tables'].values() if 'compact' in entry]
-            self.assertTrue(summaries)
-            for entry in summaries:
-                self.assertEqual(set(entry['compact']),{'11','10.5','10','9.5','9','8.5','8'})
-                for rows in entry['compact'].values():self.assertEqual(len(rows),len(entry['body']))
-            result=run(WEEKLY/'build_report.py',*inputs,'--measurements',layout,'--output',root/'measured.pptx')
-            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-            self.assertLessEqual(len(Presentation(root/'measured.pptx').slides),len(Presentation(root/'weekly.pptx').slides))
-            self.assertEqual(spacing_faults(root/'measured.pptx'),[])
+        if NormalScenario.directory is None:
+            NormalScenario.directory=tempfile.TemporaryDirectory()
+            with contextlib.redirect_stdout(io.StringIO()):workflow.scenario(Path(NormalScenario.directory.name),'normal')
+        cls.root=Path(NormalScenario.directory.name)
+
+
+def tearDownModule():
+    if NormalScenario.directory is not None:NormalScenario.directory.cleanup()
+
 
 @unittest.skipUnless(LIBREOFFICE,'LibreOffice is required')
-class DigitalMeasurementTests(unittest.TestCase):
+class ConsolidatedMeasurementTests(NormalScenario,unittest.TestCase):
+    def test_libreoffice_measurements_rebuild_and_validate(self):
+        root=self.root
+        # The files the builders save (weekly, Monday, every sector deck) carry the fixed spacing in every table paragraph.
+        decks=[root/'weekly.pptx',root/'monday.pptx',*sorted((root/'sectors').glob('*.pptx'))]
+        self.assertGreater(len(decks),2)
+        for deck in decks:self.assertEqual(spacing_faults(deck),[])
+        inputs=['--tasks',root/'tasks.xlsx','--suhail',root/'projects.xlsx','--transactions',root/'transactions.xlsx']
+        result=run(WEEKLY/'measure_layout.py','--report',root/'weekly.pptx',*inputs)
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        layout=root/'weekly.layout.json'
+        data=json.loads(layout.read_text(encoding='utf-8'))
+        self.assertEqual(data['typography'],'11pt-line-1.2-updates-v4')
+        self.assertTrue(data['tables'])
+        # Summary tables carry rows measured with the compact margins at every summary size, 11 included.
+        summaries=[entry for entry in data['tables'].values() if 'compact' in entry]
+        self.assertTrue(summaries)
+        for entry in summaries:
+            self.assertEqual(set(entry['compact']),{'11','10.5','10','9.5','9','8.5','8'})
+            for rows in entry['compact'].values():self.assertEqual(len(rows),len(entry['body']))
+        result=run(WEEKLY/'build_report.py',*inputs,'--measurements',layout,'--output',root/'measured.pptx')
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertLessEqual(len(Presentation(root/'measured.pptx').slides),len(Presentation(root/'weekly.pptx').slides))
+        self.assertEqual(spacing_faults(root/'measured.pptx'),[])
+
+@unittest.skipUnless(LIBREOFFICE,'LibreOffice is required')
+class DigitalMeasurementTests(NormalScenario,unittest.TestCase):
     def test_digital_rows_are_measured_and_rebuilt(self):
         import hashlib
-        import run_weekly_workflow as workflow
         from test_weekly_digital_maturity import master_sectors
-        with tempfile.TemporaryDirectory() as directory:
-            root=Path(directory)
-            with contextlib.redirect_stdout(io.StringIO()):workflow.scenario(root,'normal')
-            pdf=root/'source.pdf';pdf.write_bytes(b'synthetic source identity')
-            review=root/'review.json'
-            review.write_text(json.dumps({
-                'source_pdf_sha256':hashlib.sha256(pdf.read_bytes()).hexdigest(),'reviewed':True,
-                'metrics':{'experience':15,'satisfaction':10,'complaints':20,'tools':65},
-                'sectors':[{'name':'القطاع الأول','note':None,'metrics':{'experience':15,'satisfaction':10,'complaints':20,'tools':65}}],
-                'updates':[{'perspective':'عام','text':f'تحديث رقم {i} عن سير العمل في المنصات'} for i in range(1,7)],
-                'detail_sectors':master_sectors()},ensure_ascii=False),encoding='utf-8')
-            inputs=['--tasks',root/'tasks.xlsx','--suhail',root/'projects.xlsx','--transactions',root/'transactions.xlsx']
-            digital=['--digital-pdf',pdf,'--digital-data',review]
-            result=run(WEEKLY/'build_report.py',*inputs,'--model','digital',*digital,'--output',root/'d0.pptx')
-            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-            result=run(WEEKLY/'measure_layout.py','--report',root/'d0.pptx',*inputs,*digital)
-            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-            data=json.loads((root/'d0.layout.json').read_text(encoding='utf-8'))
-            self.assertEqual(len(data['digital']['summary']),6)
-            self.assertEqual(set(data['digital']['summary_compact']),{'11','10.5','10','9.5','9','8.5','8'})
-            sectors=master_sectors()
-            self.assertEqual(sorted(data['digital']['sectors']),sorted(s['title'] for s in sectors))
-            for sector in sectors:
-                self.assertEqual(len(data['digital']['sectors'][sector['title']]['rows']),len(sector['rows']))
-            result=run(WEEKLY/'build_report.py',*inputs,'--model','digital',*digital,
-                       '--measurements',root/'d0.layout.json','--output',root/'d1.pptx')
-            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-            # Older layout files without digital rows are stale for the digital model.
-            del data['digital'];stale=root/'stale.layout.json'
-            stale.write_text(json.dumps(data,ensure_ascii=False),encoding='utf-8')
-            result=run(WEEKLY/'build_report.py',*inputs,'--model','digital',*digital,
-                       '--measurements',stale,'--output',root/'d2.pptx')
-            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-            self.assertTrue((root/'d2.pptx').exists())
-            notices=json.loads((root/'d2.pptx.notices.json').read_text(encoding='utf-8'))
-            self.assertTrue(any('ملف القياس' in json.dumps(n,ensure_ascii=False) for n in notices),notices)
+        root=self.root
+        pdf=root/'source.pdf';pdf.write_bytes(b'synthetic source identity')
+        review=root/'review.json'
+        review.write_text(json.dumps({
+            'source_pdf_sha256':hashlib.sha256(pdf.read_bytes()).hexdigest(),'reviewed':True,
+            'metrics':{'experience':15,'satisfaction':10,'complaints':20,'tools':65},
+            'sectors':[{'name':'القطاع الأول','note':None,'metrics':{'experience':15,'satisfaction':10,'complaints':20,'tools':65}}],
+            'updates':[{'perspective':'عام','text':f'تحديث رقم {i} عن سير العمل في المنصات'} for i in range(1,7)],
+            'detail_sectors':master_sectors()},ensure_ascii=False),encoding='utf-8')
+        inputs=['--tasks',root/'tasks.xlsx','--suhail',root/'projects.xlsx','--transactions',root/'transactions.xlsx']
+        digital=['--digital-pdf',pdf,'--digital-data',review]
+        result=run(WEEKLY/'build_report.py',*inputs,'--model','digital',*digital,'--output',root/'d0.pptx')
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        result=run(WEEKLY/'measure_layout.py','--report',root/'d0.pptx',*inputs,*digital)
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        data=json.loads((root/'d0.layout.json').read_text(encoding='utf-8'))
+        self.assertEqual(len(data['digital']['summary']),6)
+        self.assertEqual(set(data['digital']['summary_compact']),{'11','10.5','10','9.5','9','8.5','8'})
+        sectors=master_sectors()
+        self.assertEqual(sorted(data['digital']['sectors']),sorted(s['title'] for s in sectors))
+        for sector in sectors:
+            self.assertEqual(len(data['digital']['sectors'][sector['title']]['rows']),len(sector['rows']))
+        result=run(WEEKLY/'build_report.py',*inputs,'--model','digital',*digital,
+                   '--measurements',root/'d0.layout.json','--output',root/'d1.pptx')
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        # Older layout files without digital rows are stale for the digital model.
+        del data['digital'];stale=root/'stale.layout.json'
+        stale.write_text(json.dumps(data,ensure_ascii=False),encoding='utf-8')
+        result=run(WEEKLY/'build_report.py',*inputs,'--model','digital',*digital,
+                   '--measurements',stale,'--output',root/'d2.pptx')
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertTrue((root/'d2.pptx').exists())
+        notices=json.loads((root/'d2.pptx.notices.json').read_text(encoding='utf-8'))
+        self.assertTrue(any('ملف القياس' in json.dumps(n,ensure_ascii=False) for n in notices),notices)
 
 if __name__=='__main__':
     unittest.main()

@@ -84,9 +84,8 @@ class MeasuredBuildTests(unittest.TestCase):
         self.assertTrue(output.exists())
 
     def test_unusable_measurements_become_a_notice_and_the_build_continues(self):
-        cases = {'malformed': {}, 'stale hash': {'hashes': {'tasks': '0', 'suhail': '0', 'transactions': '0', 'template': '0'},
-                                                   'typography': 'x', 'tables': {}},
-                 'not json at all': None}
+        # A layout file whose hashes no longer match is covered in test_weekly_production.
+        cases = {'malformed': {}, 'not json at all': None}
         for name, content in cases.items():
             with self.subTest(case=name):
                 layout = self.root / f'{name.replace(" ", "-")}.layout.json'

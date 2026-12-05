@@ -1,6 +1,6 @@
 """A status the master has no table for is kept in the sector deck with its own text and a neutral fill."""
 from pathlib import Path
-import contextlib, io, json, shutil, sys, tempfile, unittest
+import contextlib, io, json, shutil, tempfile, unittest
 from openpyxl import load_workbook
 from pptx import Presentation
 import run_weekly_workflow as workflow
@@ -10,13 +10,6 @@ weekly = workflow.weekly
 splitter = workflow.splitter
 SECTOR = workflow.fixtures.SECTOR
 quiet = lambda: (contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()))
-
-
-def first_record_row(ws, header_text):
-    header = next(r for r in ws.iter_rows() if any(c.value == header_text for c in r))
-    column = next(c.column for c in header if c.value == 'الحالة')
-    row = next(r for r in ws.iter_rows(min_row=header[0].row + 1) if isinstance(r[0].value, int) or r[0].value)
-    return row, column
 
 
 class UnknownStatusSectorTests(unittest.TestCase):

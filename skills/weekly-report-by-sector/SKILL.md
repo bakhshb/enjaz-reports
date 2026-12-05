@@ -325,7 +325,7 @@ These all cost a rebuild once. They are handled in the scripts; keep them handle
 
 ## Before delivering
 
-The measurement and QA render paths use the shared `report_common/render.py` exporter. It materializes RTL column order only in a disposable LibreOffice export copy, keeping the editable source PPTX unchanged. Verify numbering on the right in every rendered table; an RTL XML property alone is insufficient. Run `tests/check_rendered_pdf.py` on exported PDF/PPTX pairs to check actual numbering coordinates, fonts and page counts.
+The measurement and QA render paths use the shared `report_common/render.py` exporter. It materializes RTL column order only in a disposable LibreOffice export copy, keeping the editable source PPTX unchanged. Verify numbering on the right in every rendered table; an RTL XML property alone is insufficient. The repository's `tests/check_rendered_pdf.py` (numbering coordinates, fonts, page counts on exported PDF/PPTX pairs) is a developer check that is not shipped with the packaged skill; here, render the PDF and look at every table yourself.
 
 First smoke-test one sector through `uv run` with `--only <name>`. Then run the full build and `qa_report.py` through `uv run` using the commands above. Confirm: sector name right on every cover; totals match the
 

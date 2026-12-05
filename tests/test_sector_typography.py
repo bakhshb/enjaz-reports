@@ -4,7 +4,7 @@ import tempfile,unittest
 from pptx import Presentation
 from pptx.util import Pt
 from pptx.enum.text import PP_ALIGN
-from test_deck_integrity import weekly_source_from_template,SECTOR,run,sector_qa
+from test_deck_integrity import weekly_source_from_template,SECTOR,run
 from report_common.table_typography import all_tables,check_table_typography
 
 class SectorTypographyTests(unittest.TestCase):

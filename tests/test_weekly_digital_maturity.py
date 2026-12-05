@@ -1,6 +1,7 @@
 """Digital weekly model re-flows the landscape PDF per sector and rejects unsafe inputs."""
 import hashlib
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -30,6 +31,18 @@ def long_sector_rows(sector, times=3):
     """One perspective heading followed by the sector's body rows repeated and renumbered."""
     body = [row for row in sector['rows'] if not digital.is_heading(row)]
     return [['تجربة المستخدم: 15%', '', '', '']] + [[row[0], row[1], row[2], f'X-{i:02d}'] for i, row in enumerate(body * times, 1)]
+
+
+def assert_plain_notices(case, messages, allowed=(), dashes=True):
+    """Shared by the notice tests: a notice written for the user has no Latin letter (outside `allowed`) and, with `dashes`, no double dash and no em dash."""
+    for message in messages:
+        text = message
+        for word in allowed:
+            text = text.replace(word, '')
+        case.assertIsNone(re.search('[A-Za-z]', text), message)
+        if dashes:
+            case.assertNotIn('--', message)
+            case.assertNotIn('\u2014', message)
 
 
 def master_sectors():
@@ -353,7 +366,7 @@ class DigitalMaturityTests(unittest.TestCase):
         self.assertTrue(any(f'الشريحة {number}' in n['message'] for n in digital.notices.collected()))
 
     def test_squeeze_never_gives_negative_row_heights(self):
-        data = self.load()
+        self.load()
         prs = Presentation(digital.MASTER)
         slide = digital.digital_slide(prs)
         shape = next(sh for sh in slide.shapes if sh.has_table and len(sh.table.columns) == 3)

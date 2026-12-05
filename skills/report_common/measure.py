@@ -4,14 +4,12 @@ LibreOffice draws a PowerPoint table row at exactly its declared height and lets
 longer text overflow; it never grows the row. Reading row borders back from a
 render therefore only echoes the declared heights. Instead, every measured row
 is copied into its own one-row table on a probe slide, made taller than any
-text it could hold and anchored to the top, and the distance from the row's top
-edge to the bottom of its lowest glyph (plus the bottom cell inset) gives the
-height the row needs. The source presentation is never modified.
-
-Measuring from the row's top edge counts the top inset and the first line's
-ascent. An earlier probe collapsed the row to 1 pt and measured only the glyph
-extent, which left out that space and came out 0.05-0.07 in short on every row;
-on a table of six rows that let the next table overlap the last one.
+text it could hold and anchored to the top. The text block is then the distance
+between the first and the last baseline plus one line spacing (the rows carry a
+fixed spacing, `a:spcPts`), between the top and bottom cell insets. Baselines
+are read, never glyph bottoms: where LibreOffice puts the first baseline inside
+the first line changed between versions (spacing - 0.7 x size in 25.2, spacing
+- 0.2 x size in 26.8), the distance between baselines did not.
 """
 from copy import deepcopy
 from pathlib import Path
@@ -23,7 +21,7 @@ from pptx import Presentation
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from report_common.render import export_pdf
 from report_common.pptx_helpers import add_slide
-from report_common.table_typography import DEFAULT_INSET
+from report_common.table_typography import DEFAULT_INSET, TABLE_PT, line_spacing
 
 EMU = 914400
 A = 'http://schemas.openxmlformats.org/drawingml/2006/main'
@@ -40,13 +38,22 @@ def _row_text(tr):
                      for tc in tr.findall(_q('tc')) for p in tc.iter(_q('p'))).strip()
 
 
-def _bottom_inset(tr):
-    """Largest bottom margin among the row's cells."""
+def _inset(tr, name):
+    """Largest margin (marT or marB) among the row's cells."""
     best = 0
     for tc in tr.findall(_q('tc')):
         pr = tc.find(_q('tcPr'))
-        best = max(best, int(pr.get('marB', DEFAULT_INSET)) if pr is not None else DEFAULT_INSET)
+        best = max(best, int(pr.get(name, DEFAULT_INSET)) if pr is not None else DEFAULT_INSET)
     return best
+
+
+def _spacing(tr):
+    """The row's fixed line spacing in EMU: the largest `a:spcPts`, else the builders' spacing for the largest font size."""
+    points = [int(n.get('val')) / 100 for n in tr.iter(_q('spcPts'))]
+    if not points:
+        sizes = [int(n.get('sz')) / 100 for n in tr.iter(_q('rPr'), _q('endParaRPr')) if n.get('sz')]
+        points = [line_spacing(max(sizes, default=TABLE_PT)) / 100]
+    return int(max(points) * 12700)
 
 
 def _anchor_top(tr):
@@ -98,7 +105,8 @@ def measure_rows(report, targets, padding=0.06):
             shape.top = PROBE_TOP
             shape.height = tall
             jobs.append(((slide_index, shape_id, row_index), len(probe.slides) - 1,
-                         shape.left, shape.left + shape.width, _bottom_inset(kept)))
+                         shape.left, shape.left + shape.width, _inset(kept, 'marT'),
+                         _inset(kept, 'marB'), _spacing(kept)))
     if not jobs:
         return {}
     # Original slides stay in the probe deck: layout nav links still reference
@@ -108,17 +116,18 @@ def measure_rows(report, targets, padding=0.06):
     with tempfile.TemporaryDirectory(prefix='measure-') as temporary:
         root = Path(temporary)
         probe.save(root / 'probe.pptx')
-        # LibreOffice's own text placement: the preview shift would move the last line's bottom.
+        # LibreOffice's own text placement; the preview shift is not needed for baseline distances.
         pdf_path = export_pdf(root / 'probe.pptx', root / 'probe.pdf', preview=False)
         with pdfplumber.open(pdf_path) as pdf:
-            for key, page_index, left, right, insets in jobs:
+            for key, page_index, left, right, top_inset, bottom_inset, spacing in jobs:
                 page = pdf.pages[page_index]
                 x0, x1 = left / EMU * 72 - 2, right / EMU * 72 + 2
                 chars = [c for c in page.chars if c['x1'] >= x0 and c['x0'] <= x1
                          and c['text'].strip()]
                 if not chars:
                     continue
-                text_bottom = max(c['bottom'] for c in chars) - PROBE_TOP / EMU * 72
-                needed = int(text_bottom / 72 * EMU) + insets + int(padding * EMU)
+                baselines = [page.height - c['matrix'][5] for c in chars]
+                span = int((max(baselines) - min(baselines)) / 72 * EMU)
+                needed = top_inset + span + spacing + bottom_inset + int(padding * EMU)
                 result[key] = max(MIN_ROW, needed)
     return result

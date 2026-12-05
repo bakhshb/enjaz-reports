@@ -33,11 +33,10 @@ sys.path.insert(0, str(WEEKLY))
 import run_weekly_workflow as workflow
 import digital_maturity as digital
 import validate_report
-from weekly_data import (MASTER, SUMMARY_SIZES, SUMMARY_LABELS, TABLE_GAP, compact_margin, size_key, plan_summaries,
-                         summary_fits, Summary)
+from weekly_data import MASTER, SUMMARY_SIZES, TABLE_GAP, compact_margin, size_key
 from report_common import pptx_helpers as helpers
 from report_common.validation import sha
-from test_weekly_digital_maturity import master_sectors
+from test_weekly_digital_maturity import master_sectors, assert_plain_notices
 
 weekly = workflow.weekly
 PT = 12700
@@ -426,20 +425,24 @@ class SharedLookBuildTests(unittest.TestCase):
                  self.standard.build({'tasks': (1.6, ramp(1.3, 0.1))}, 'n4', extra=['--summary-overflow', 'appendix'])]
         for result in cases:
             self.assertTrue(result.space())
-            for message in result.space():
-                self.assertIsNone(re.search('[A-Za-z]', message), message)
-                self.assertNotIn('--', message)
-                self.assertNotIn('—', message)
+            assert_plain_notices(self, result.space())
+
+
+_DIGITAL = []
+
+
+def digital_inputs():
+    """One digital scenario for the whole module: the builds below write to distinctly named files and never change the inputs."""
+    if not _DIGITAL:
+        _DIGITAL.append(Inputs(with_digital=True))
+        unittest.addModuleCleanup(lambda: (_DIGITAL.pop().close()))
+    return _DIGITAL[0]
 
 
 class DigitalSharedLookTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.inputs = Inputs(with_digital=True)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.inputs.close()
+        cls.inputs = digital_inputs()
 
     def test_everything_fits_changes_nothing(self):
         result = self.inputs.build({})
@@ -475,10 +478,7 @@ class DigitalSharedLookTests(unittest.TestCase):
                  self.inputs.build({'tasks': (1.4, ramp(1.15, 0.1))}, 'dn4')]
         for result in cases:
             self.assertTrue(result.space())
-            for message in result.space():
-                self.assertIsNone(re.search('[A-Za-z]', message), message)
-                self.assertNotIn('--', message)
-                self.assertNotIn('—', message)
+            assert_plain_notices(self, result.space())
 
     def test_digital_alone_needing_a_smaller_font_goes_smaller_alone(self):
         # The digital table fits at 9 only; the standard summaries stay at the shared 11.
@@ -554,14 +554,10 @@ class ValidatorSharedLookTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.inputs = Inputs(with_digital=True)
+        cls.inputs = digital_inputs()
         cls.fitting = cls.inputs.build({}, 'v-fit')
         cls.compact = cls.inputs.build({'suhail': (1.3, ramp(0.9, 0.0))}, 'v-compact')
         cls.smaller = cls.inputs.build({'tasks': (1.4, ramp(1.15, 0.1))}, 'v-smaller')
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.inputs.close()
 
     def test_the_untouched_decks_pass(self):
         for result in (self.fitting, self.compact, self.smaller):
