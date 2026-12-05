@@ -81,6 +81,8 @@ class AgreementTests(unittest.TestCase):
         for count, expected in ((1, 'مهمة واحدة'), (2, 'مهمتين'), (3, '3 مهام'), (11, '11 مهمة')):
             self.assertEqual(messages.counted(count, 'task', accusative=True), expected)
         self.assertEqual(messages.counted(2, 'project', accusative=True), 'مشروعين')
+        self.assertEqual(messages.counted(2, 'project', 'لم تبدأ', accusative=True), 'مشروعين لم يبدآ')
+        self.assertEqual(messages.counted(2, 'task', 'متأخرة', accusative=True), 'مهمتين متأخرتين')
         for count, expected in ((1, 'مهمة واحدة تسير وفق المخطط'), (2, 'مهمتان تسيران وفق المخطط'),
                                 (5, 'تسير 5 مهام وفق المخطط'), (14, 'تسير 14 مهمة وفق المخطط')):
             self.assertEqual(messages._runs(count, 'task'), expected)
@@ -151,6 +153,8 @@ class GoldenTests(unittest.TestCase):
         text = long.replace('استكمال ملف تجريبي', 'استكمال ملف Contentsquare (nusuk.sa)')
         self.assertEqual(messages.check_message(text, data), [])
         self.assertTrue(any('Other' in f for f in messages.check_message(text + 'Other\n', data)))
+        # The facts file's own English keys are not report text.
+        self.assertTrue(any('digital' in f for f in messages.check_message(text + 'digital task\n', data)))
 
     def test_structure_check(self):
         short, long = golden_messages()

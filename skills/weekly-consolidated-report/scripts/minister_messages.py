@@ -104,8 +104,8 @@ def counted(count, kind, status=None, accusative=False):
         return f'{text} {RUNS[kind][min(form, 2)]} وفق المخطط'
     if status:
         adjective = STATUS[(kind, status)][form]
-        if accusative and form == 1:
-            adjective = adjective[:-2] + 'ين'  # «متأخرتان» → «متأخرتين»
+        if accusative and form == 1 and adjective.endswith('ان'):
+            adjective = adjective[:-2] + 'ين'  # «متأخرتان» → «متأخرتين»; «لم يبدآ» stays
         return f'{text} {adjective}'
     return text
 
@@ -456,6 +456,18 @@ def structure_findings(lines, data):
     return findings
 
 
+def _values(data):
+    """Every text value in the facts (not the keys), for the Latin-word allowance."""
+    if isinstance(data, dict):
+        for value in data.values():
+            yield from _values(value)
+    elif isinstance(data, list):
+        for value in data:
+            yield from _values(value)
+    elif isinstance(data, str):
+        yield data
+
+
 def check_message(text, data):
     """What a finished message still needs, as a list of Arabic findings (empty when it is ready).
 
@@ -465,6 +477,7 @@ def check_message(text, data):
     """
     findings = structure_findings(text.splitlines(), data)
     facts_text = json.dumps(data, ensure_ascii=False)
+    report_latin = {w.lower() for w in re.findall(r'[A-Za-z][A-Za-z0-9.]*[A-Za-z0-9]|[A-Za-z]', ' '.join(_values(data)))}
     known = set(NUMBER.findall(facts_text.translate(ARABIC_DIGITS)))
     for number, line in enumerate(text.splitlines(), 1):
         where = f'السطر {number}'
@@ -475,7 +488,7 @@ def check_message(text, data):
             if value not in known and value.replace(',', '.') not in known:
                 findings.append(f'{where}: الرقم {value} غير موجود في ملف الحقائق؛ لا تضف رقما ليس في التقرير.')
         findings += wording.review(line.replace(DISCLAIMER, ''), where)
-        latin = [w for w in (w.rstrip('._-') for w in wording.latin_words(line)) if w not in facts_text]
+        latin = [w for w in (w.rstrip('._-') for w in wording.latin_words(line)) if w.lower() not in report_latin]
         if latin:
             findings.append(f'{where}: كلمات بحروف لاتينية ليست في التقرير ({"، ".join(latin)})؛ اكتبها بحروف عربية أو احذفها.')
     return findings
@@ -503,9 +516,6 @@ def main(argv=None):
     folder.mkdir(parents=True, exist_ok=True)
     stem = report.stem
     (folder / f'{stem}.message-facts.json').write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding='utf-8')
-    stale = folder / f'{stem}.short-message.txt'
-    if stale.exists():
-        stale.unlink()
     short = folder / f'{stem}.short-message.draft.txt'
     short.write_text(short_message(data), encoding='utf-8')
     (folder / f'{stem}.long-message.draft.txt').write_text(long_draft(data), encoding='utf-8')
