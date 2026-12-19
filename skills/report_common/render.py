@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["python-pptx>=1.0.2", "lxml>=5.3"]
+# dependencies = ["python-pptx>=1.0.2", "lxml>=5.3", "pdfplumber>=0.11"]
 # ///
 """Export RTL PowerPoint tables through LibreOffice without changing the source."""
 import argparse
