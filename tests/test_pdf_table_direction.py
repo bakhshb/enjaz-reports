@@ -1,3 +1,7 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["pypdf>=5", "python-pptx>=1.0.2", "lxml>=5.3", "pdfplumber>=0.11"]
+# ///
 """A PDF must show numbered RTL columns on the right, not just declare RTL."""
 import hashlib
 from pathlib import Path
